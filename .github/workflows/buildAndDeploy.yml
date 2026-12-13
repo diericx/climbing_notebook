@@ -110,11 +110,18 @@ jobs:
           key: ${{ secrets.SSH_KEY_PROD }}
           port: ${{ secrets.PORT_PROD }}
           script: |
-            docker container prune -f
-            docker image prune -f -a
             echo "${{ steps.render_template.outputs.result }}" > /home/decker/docker_compose/cn_prod.yml
             docker compose -f /home/decker/docker_compose/cn_prod.yml pull
             docker compose -f /home/decker/docker_compose/cn_prod.yml -p cn-prod up -d
+            # Remove old images of this app only, keeping the newest 3. Never prune
+            # globally: other services share this host. docker rmi refuses images
+            # a container is using, so running ones (e.g. prod while staging
+            # deploys) are safe.
+            repo=public.ecr.aws/z5p3p3j8/climbing-notebook
+            keep=$(docker image ls "$repo" --format '{{.CreatedAt}}\t{{.ID}}' | sort -r | awk -F'\t' '!seen[$2]++ {print $2}' | head -n 3)
+            docker image ls "$repo" --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -v ':<none>$' | while read -r id ref; do
+              echo "$keep" | grep -qx "$id" || docker rmi "$ref" || true
+            done
 
   deploy-staging:
     name: Deploy Staging
@@ -166,8 +173,15 @@ jobs:
           key: ${{ secrets.SSH_KEY_STAGING }}
           port: ${{ secrets.PORT_STAGING }}
           script: |
-            docker container prune -f
-            docker image prune -f -a
             echo "${{ steps.render_template.outputs.result }}" > /home/decker/docker_compose/cn_staging.yml
             docker compose -f /home/decker/docker_compose/cn_staging.yml pull
             docker compose -f /home/decker/docker_compose/cn_staging.yml -p cn-staging up -d
+            # Remove old images of this app only, keeping the newest 3. Never prune
+            # globally: other services share this host. docker rmi refuses images
+            # a container is using, so running ones (e.g. prod while staging
+            # deploys) are safe.
+            repo=public.ecr.aws/z5p3p3j8/climbing-notebook
+            keep=$(docker image ls "$repo" --format '{{.CreatedAt}}\t{{.ID}}' | sort -r | awk -F'\t' '!seen[$2]++ {print $2}' | head -n 3)
+            docker image ls "$repo" --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -v ':<none>$' | while read -r id ref; do
+              echo "$keep" | grep -qx "$id" || docker rmi "$ref" || true
+            done
