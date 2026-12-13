@@ -9,6 +9,12 @@ services:
   {{ .serviceName }}:
     image: {{ .image }}
     restart: always
+    mem_limit: {{ .memLimit }}
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     networks:
       - traefik
       - postgres
@@ -27,7 +33,7 @@ services:
       [
         '/bin/sh',
         '-c',
-        'export BODY_SIZE_LIMIT=5000000; export DATABASE_URL=\$\$(cat /run/secrets/db_url) ; export AWS_ACCESS_KEY_ID=\$\$(cat /run/secrets/cn_prod_aws_access_key_id) ; export AWS_SECRET_ACCESS_KEY=\$\$(cat /run/secrets/cn_prod_aws_secret_access_key) ;node build',
+        'export BODY_SIZE_LIMIT=5000000; export DATABASE_URL=\$\$(cat /run/secrets/db_url) ; export AWS_ACCESS_KEY_ID=\$\$(cat /run/secrets/cn_prod_aws_access_key_id) ; export AWS_SECRET_ACCESS_KEY=\$\$(cat /run/secrets/cn_prod_aws_secret_access_key) ; exec node --max-old-space-size={{ .maxOldSpaceMb }} build',
       ]
 
 

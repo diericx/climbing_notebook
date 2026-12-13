@@ -99,6 +99,8 @@ jobs:
             db_url_secret: cn_prod_db_url
             serviceName: web
             traefikRouterName: cn-web-prod
+            memLimit: 512m
+            maxOldSpaceMb: 256
 
       - name: run commands to deploy
         uses: appleboy/ssh-action@v0.1.10
@@ -153,6 +155,8 @@ jobs:
             db_url_secret: cn_staging_db_url
             serviceName: web
             traefikRouterName: cn-web-staging
+            memLimit: 256m
+            maxOldSpaceMb: 160
 
       - name: run commands to deploy
         uses: appleboy/ssh-action@v0.1.10
