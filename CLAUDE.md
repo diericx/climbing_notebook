@@ -7,6 +7,7 @@ SvelteKit + Prisma app, deployed to the shared `us-west-1` server by `.github/wo
 **Current work: `docs/memory-fix.md`.** Start at its "Status — agents start here" section. Prod uses ~900 MB on a 1.9 GB shared server; that file has the measurements, findings and ordered tasks with acceptance criteria.
 
 The server is shared with other services. How services share it, and the rules agents follow, are in the ops repo (`../ops/docs/agentic-service-management.md`). In short:
+
 - read-only server inspection is fine
 - ask before anything that writes to the server
 - never run global `docker * prune`

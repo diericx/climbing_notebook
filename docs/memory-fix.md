@@ -5,6 +5,7 @@ Written 2026-12-12 from a read-only inspection of production and a read of this 
 ## Status — agents start here
 
 Do the **first unchecked phase** below, then stop for review. In each session:
+
 1. Work on a branch named `memory-fix` (create it from `master` if it doesn't exist; otherwise continue on it).
 2. Commit locally. **Never push, merge to `master` or tag:** that deploys (see below).
 3. Don't change anything on the server. Read-only inspection is fine.
@@ -15,6 +16,7 @@ Do the **first unchecked phase** below, then stop for review. In each session:
 - [ ] **Phase 3, rollout:** task 7. **Owner-driven:** the agent only prepares the PR description and the monitoring commands, then waits for the owner to merge and tag.
 
 ### Local setup for this work
+
 - Dev environment docs: the project wiki (linked in `README.md`).
 - Postgres: run a throwaway local one, then apply the schema:
   ```bash
@@ -32,7 +34,9 @@ Do the **first unchecked phase** below, then stop for review. In each session:
 **Context:** Climbing Notebook shares the `us-west-1` server (1.9 GB RAM, no swap) with other services. The box is at ~96% memory use, mostly because of this app. The cross-repo strategy for running services on that box is in the ops repo, at `ops/docs/agentic-service-management.md`.
 
 ## ⚠️ Deploys are automatic
+
 `.github/workflows/buildAndDeploy.yml`:
+
 - **any push to `master` builds and deploys staging**
 - **a `vX.Y.Z` tag deploys prod**
 
@@ -42,10 +46,10 @@ Work on a branch. Don't push to `master` or create tags without the owner's expl
 
 Measured from the host on the Node process itself:
 
-| | Up for | Memory now (all anonymous: heap + native) | Peak | Node heap limit | Container limit |
-|---|---|---|---|---|---|
-| prod (`cn-prod-web-1`, sha-b39be48) | 161 days, **2 automatic restarts** | **906 MB** | 975 MB | 983 MB | none |
-| staging (`cn-staging-web-1`, sha-bc576a6, ~no traffic) | 779 days | 352 MB | 400 MB | 983 MB | none |
+|                                                        | Up for                             | Memory now (all anonymous: heap + native) | Peak   | Node heap limit | Container limit |
+| ------------------------------------------------------ | ---------------------------------- | ----------------------------------------- | ------ | --------------- | --------------- |
+| prod (`cn-prod-web-1`, sha-b39be48)                    | 161 days, **2 automatic restarts** | **906 MB**                                | 975 MB | 983 MB          | none            |
+| staging (`cn-staging-web-1`, sha-bc576a6, ~no traffic) | 779 days                           | 352 MB                                    | 400 MB | 983 MB          | none            |
 
 - The kernel logged no out-of-memory kills, so the restarts fit Node hitting its heap limit and crashing.
 - A SvelteKit + Prisma app normally runs at 150–250 MB.
@@ -72,6 +76,7 @@ Measured from the host on the Node process itself:
    - Not a memory issue, but cheap to fix along the way (`exec node build`).
 
 **Ruled out:**
+
 - Prisma uses one shared client (`src/lib/server/prisma.ts`).
 - Lucia stores sessions through the Prisma adapter, not in memory.
 - There are no `setInterval`s or process listeners in `src/`.
@@ -81,17 +86,19 @@ Measured from the host on the Node process itself:
 Each task is a separate commit or PR on a branch, so they can be measured independently.
 
 ### 1. Cap memory (`docker-compose.yml.template`)
+
 - Add `mem_limit: 512m` to the service.
   - Optionally parameterize it per environment, e.g. `{{ .memLimit }}`: prod `512m`, staging `256m`.
   - Update both render steps in the workflow.
 - In the entrypoint, start Node with `exec node --max-old-space-size=256 build`. Pick the size after measuring in task 5; it must stay well under `mem_limit`.
 - Add log rotation:
   ```yaml
-  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+  logging: { driver: json-file, options: { max-size: '10m', max-file: '3' } }
   ```
 - **Acceptance:** the rendered compose files for staging and prod both have the limit, the heap flag and log rotation.
 
 ### 2. Production-mode build
+
 - Make `npm run build` produce a production build (`vite build`).
 - If something depended on development mode (env vars, source maps), handle it explicitly: e.g. `.env.production`, or `build.sourcemap` in `vite.config.ts`.
 - **Acceptance:**
@@ -100,6 +107,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
   - Playwright tests (`itests/`) pass
 
 ### 3. Bound the S3 caches (`src/lib/server/aws/s3.ts`)
+
 - Store only `result.Metadata` in the metadata cache. Always return `Metadata` (this fixes the shape bug).
 - Replace both plain objects with bounded caches that expire entries. Either:
   - a small LRU (e.g. the `lru-cache` package, `max: 1000`, `ttl` ≈ the presigned expiry minus a margin), or
@@ -108,6 +116,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
 - **Acceptance:** unit tests (vitest) for the cache-hit shape, expiry and the size cap.
 
 ### 4. Tame sharp, and upgrade Node
+
 - At module load, in a shared `src/lib/server/sharp.ts` that both routes import:
   ```ts
   sharp.cache(false); // or a small limit: sharp.cache({ memory: 20 })
@@ -123,6 +132,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
 - **Acceptance:** the image builds, uploads work (profile avatar, project images), and the Playwright tests pass.
 
 ### 5. Measure before and after (locally; no server involved)
+
 1. Run the app locally against a local Postgres, with the same build as prod, before and after the changes:
    ```bash
    npm run build
@@ -136,7 +146,8 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
    - record the numbers in the PR description
 
 ### 6. Stop deleting other services' things (`.github/workflows/buildAndDeploy.yml`)
-- Remove `docker container prune -f` and `docker image prune -f -a` from both deploy jobs. They delete *any* stopped container or unused image on the shared box.
+
+- Remove `docker container prune -f` and `docker image prune -f -a` from both deploy jobs. They delete _any_ stopped container or unused image on the shared box.
 - Replace them with cleanup scoped to this app's images only, keeping the newest 3:
   ```bash
   docker image ls public.ecr.aws/z5p3p3j8/climbing-notebook --format '{{.ID}} {{.CreatedAt}}' \
@@ -146,6 +157,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
 - **Acceptance:** no global prune remains in the workflow.
 
 ### 7. Rollout (owner approval required at each step)
+
 1. Merge to `master` → staging deploys automatically.
 2. Watch staging for a few days with read-only commands. Either:
    - `ssh zac@us-west-1 'docker stats --no-stream cn-staging-web-1'`, or
@@ -156,6 +168,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
    ```
 
 ## Later, not part of this fix
+
 - **Separate staging AWS credentials.** Staging currently mounts `cn_prod_aws_*`. The ops repo will add `cn_staging_aws_*` secrets first; then switch the staging render to use them.
 - **Move the deploy onto the shared app contract** (see `ops/docs/agentic-service-management.md`):
   - `deploy/compose.yml` with project `cn-prod` / `cn-staging`
@@ -164,6 +177,7 @@ Each task is a separate commit or PR on a branch, so they can be measured indepe
   - a health check with rollback
 
 ## Log
+
 - 2026-12-12: work order written from a read-only inspection (measurements above). No code changes yet.
 - 2026-12-13: **Phase 1 done** on branch `memory-fix` (local commits only; nothing pushed, nothing changed on the server). One commit per task:
   - `753bda7` task 1: `mem_limit` and `--max-old-space-size` are now per-environment template vars (`memLimit`/`maxOldSpaceMb`; prod 512m/256, staging 256m/160). Added json-file log rotation (10m × 3) and `exec node`. Rendered both environments with Go `text/template` (the engine the render action uses); `docker compose config` accepts both, and both have the limit, heap flag and rotation. **The heap values are provisional:** confirm them in Phase 2. Staging at 256m is the tight one (see the idle numbers below); raise it to 384m if Phase 2 shows less than ~30% headroom.
