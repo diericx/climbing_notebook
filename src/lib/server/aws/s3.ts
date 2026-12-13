@@ -1,5 +1,5 @@
 // Create S3 service object
-import dayjs from '$lib/dayjs';
+import { BoundedTtlCache } from '$lib/server/boundedTtlCache';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -11,16 +11,31 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 const client = new S3Client({ region: 'us-west-2' });
 const bucket = 'cn-uploads-prod';
 
-const s3ObjectUrlCache: { [key: string]: { url: string; expiresAt: Date } } = {};
-const s3ObjectMetadataCache: { [key: string]: any } = {};
+// Presigned URLs are valid for 12 hours. Cache them for at most 6, so a
+// URL handed out from the cache still has at least 6 hours to live in the
+// user's browser.
+const presignedUrlExpiresInSeconds = 43200;
+const presignedUrlCacheTtlMs = 6 * 60 * 60 * 1000;
+const cacheMaxEntries = 1000;
+
+const s3ObjectUrlCache = new BoundedTtlCache<string>({
+  max: cacheMaxEntries,
+  ttlMs: presignedUrlCacheTtlMs,
+});
+// Only the object's user metadata is stored, not the whole HeadObject response.
+const s3ObjectMetadataCache = new BoundedTtlCache<Record<string, string> | undefined>({
+  max: cacheMaxEntries,
+  ttlMs: 60 * 60 * 1000,
+});
 
 const uploadFile = async (
   key: string,
   file: File,
   metadata: Record<string, string> | undefined,
 ) => {
-  // Invalidate metadata cache
-  delete s3ObjectMetadataCache[key];
+  // Invalidate caches
+  s3ObjectMetadataCache.delete(key);
+  s3ObjectUrlCache.delete(key);
 
   const fileContents = Buffer.from(await file.arrayBuffer());
   const command = new PutObjectCommand({
@@ -33,8 +48,9 @@ const uploadFile = async (
 };
 
 const deleteFile = async (key: string) => {
-  // Invalidate metadata cache
-  delete s3ObjectMetadataCache[key];
+  // Invalidate caches
+  s3ObjectMetadataCache.delete(key);
+  s3ObjectUrlCache.delete(key);
 
   const command = new DeleteObjectCommand({
     Bucket: bucket,
@@ -45,29 +61,28 @@ const deleteFile = async (key: string) => {
 
 const getPresignedUrl = async (key: string) => {
   // Attempt to get result from cache
-  const cachedResult = s3ObjectUrlCache[key];
-  if (cachedResult && new Date() < cachedResult.expiresAt) {
-    return cachedResult.url;
+  const cached = s3ObjectUrlCache.get(key);
+  if (cached) {
+    return cached.value;
   }
 
   // Get the new value
   const command = new GetObjectCommand({ Bucket: bucket, Key: key });
-  const expiresInSeconds = 43200;
-  const signedUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+  const signedUrl = await getSignedUrl(client, command, {
+    expiresIn: presignedUrlExpiresInSeconds,
+  });
 
   // Cache the value
-  s3ObjectUrlCache[key] = {
-    url: signedUrl,
-    expiresAt: dayjs().add(expiresInSeconds, 'seconds').toDate(),
-  };
+  s3ObjectUrlCache.set(key, signedUrl);
 
   return signedUrl;
 };
 
-const getMetadata = async (key: string) => {
+const getMetadata = async (key: string): Promise<Record<string, string> | undefined> => {
   // Return cached result
-  if (s3ObjectMetadataCache[key]) {
-    return s3ObjectMetadataCache[key];
+  const cached = s3ObjectMetadataCache.get(key);
+  if (cached) {
+    return cached.value;
   }
 
   // Fetch
@@ -78,7 +93,7 @@ const getMetadata = async (key: string) => {
   const result = await client.send(command);
 
   // Set cache
-  s3ObjectMetadataCache[key] = result;
+  s3ObjectMetadataCache.set(key, result.Metadata);
 
   return result.Metadata;
 };

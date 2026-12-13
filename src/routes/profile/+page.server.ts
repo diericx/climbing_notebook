@@ -9,7 +9,7 @@ import { ProfileRepo } from '$lib/server/repos/profile';
 import { getSessionOrRedirect } from '$lib/utils';
 import { fileUploadSchema, profileSchema } from '$lib/zodSchemas';
 import { fail } from '@sveltejs/kit';
-import sharp from 'sharp';
+import sharp from '$lib/server/sharp';
 import { zod } from 'sveltekit-superforms/adapters';
 import { setError, superValidate } from 'sveltekit-superforms/server';
 import { v4 as uuidv4 } from 'uuid';
